@@ -4,8 +4,10 @@ Solidity contracts for the TAGGR migration to Ethereum L1. Phase 1 is the
 immutable ERC20 plus the one-way IC → L1 bridge; the full design lives in the
 taggr repository under `docs/ETHEREUM.md`.
 
-Not deployed yet. The token has no proxy, pause, fees or admin escape hatch —
-every change is a token migration.
+Deployed on Ethereum mainnet at
+[`0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2`](https://etherscan.io/address/0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2)
+(2026-11-15). The token has no proxy, pause, fees or admin escape hatch — every
+change is a token migration.
 
 ## Pinned toolchain
 
@@ -111,12 +113,38 @@ producing the JSON), because `foundry.toml` interpolates it.
 
 ### Deployment record
 
-| Item     | Value |
-| -------- | ----- |
-| Address  | TBD   |
-| Tx       | TBD   |
-| Deployer | TBD   |
-| forge    | TBD   |
+| Item         | Value                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| Address      | `0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2`                                                       |
+| Tx           | `0x55491e1e514d9116371fc2317ecf3c5fadd2a52ec2bf1aa490afc050dbed535b`                               |
+| Block        | 26420255 (2026-11-15)                                                                              |
+| Deployer     | `0x916960a5cFB352253a22883A8Ba9743cf73E4Bdc` (nonce 0, key retired after deployment)               |
+| Constructor  | `(0xd00cDDAE8f15A5C5E802Ec0B278d8C264D465E0d, 0xd00cDDAE8f15A5C5E802Ec0B278d8C264D465E0d)`         |
+| Gas          | 1,468,142 @ 0.1953 gwei = 0.000287 ETH                                                             |
+| forge        | 1.8.5, solc 0.8.37, optimizer 200 runs, cancun, ipfs bytecode hash                                  |
+| Verification | Etherscan `Pass - Verified`, Sourcify submitted                                                    |
+
+Reproducibility was checked against the deployment: the creation transaction
+input equals `out/TaggrToken.sol/TaggrToken.json` `bytecode` byte for byte plus
+the 64-byte ABI-encoded constructor arguments. The on-chain runtime code
+differs from the artifact only in the constructor-set immutables of
+OpenZeppelin `EIP712` (`_cachedThis`, `_cachedChainId`,
+`_cachedDomainSeparator`, `_hashedName`, `_hashedVersion`, `_name`,
+`_version`), which artifacts zero out.
+
+### Known compiler warning
+
+Etherscan flags `YulOptimizerKnowledgeBaseStaleBookkeeping` on the deployed
+contract. It is the only known bug in solc 0.8.37 (introduced 0.8.19, fixed in
+0.8.38), severity low, condition `yulOptimizer: true`. `via_ir` is off, so the
+legacy evmasm pipeline is used and only inline assembly that references no
+Solidity variables or functions can be affected; the only such block is
+OpenZeppelin's `ECDSA.recoverCalldata` assembly. Triggering it additionally
+requires a reassigned base pointer whose old and new values compute locations
+that coincide at runtime — the token has no such code shape, so the deployment
+was kept rather than redeployed on 0.8.38 (supply is 0 and nothing holds the
+token yet; a redeploy now would also change the address, since the deployer
+nonce is spent). Revisit when bumping the pinned toolchain.
 
 ## EIP-712 spec (must match the canister implementation)
 
