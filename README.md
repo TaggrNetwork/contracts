@@ -132,6 +132,34 @@ OpenZeppelin `EIP712` (`_cachedThis`, `_cachedChainId`,
 `_cachedDomainSeparator`, `_hashedName`, `_hashedVersion`, `_name`,
 `_version`), which artifacts zero out.
 
+### Public proof links
+
+Deployment, source and role values, independently checkable:
+
+- Contract: <https://etherscan.io/address/0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2>
+- Token page: <https://etherscan.io/token/0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2>
+- Contract creator: <https://etherscan.io/address/0x916960a5cFB352253a22883A8Ba9743cf73E4Bdc>
+- Deployment tx: <https://etherscan.io/tx/0x55491e1e514d9116371fc2317ecf3c5fadd2a52ec2bf1aa490afc050dbed535b>
+  — `Success`, block 26420255, gas 1,468,142, contract creation; the decoded
+  input data is the constructor args, i.e. the minter and controller below.
+- Verified source: <https://etherscan.io/address/0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2#code>
+  — `Pass - Verified`, solc 0.8.37, optimizer 200 runs, cancun. The same tab
+  lists the constructor arguments and the contract creator.
+- GitHub: <https://github.com/TaggrNetwork/contracts/blob/main/src/TaggrToken.sol>
+  and <https://github.com/TaggrNetwork/contracts/blob/main/script/Deploy.s.sol>
+- Raw, no JavaScript needed:
+  <https://raw.githubusercontent.com/TaggrNetwork/contracts/main/src/TaggrToken.sol>,
+  <https://raw.githubusercontent.com/TaggrNetwork/contracts/main/script/Deploy.s.sol>
+- Role values: <https://etherscan.io/address/0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2#readContract>
+  → `minter()` and `controller()`, both `0xd00cDDAE8f15A5C5E802Ec0B278d8C264D465E0d`;
+  `pendingController()` is zero and `nominationNonce()` is 0. Etherscan has no
+  per-getter anchor, so scroll to the entry. Without an explorer:
+
+  ```bash
+  cast call 0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2 'minter()(address)' --rpc-url mainnet
+  cast call 0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2 'controller()(address)' --rpc-url mainnet
+  ```
+
 ### Known compiler warning
 
 Etherscan flags `YulOptimizerKnowledgeBaseStaleBookkeeping` on the deployed
