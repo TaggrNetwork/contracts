@@ -111,6 +111,33 @@ and has been checked to compile standalone with solc 0.8.37. Any verify
 command needs `ETHERSCAN_API_KEY` set (a dummy value is fine when only
 producing the JSON), because `foundry.toml` interpolates it.
 
+### Deploy TaggrStake
+
+`script/DeployStake.s.sol` deploys the phase-2 stake for the token in
+`TAGGR_TOKEN` (mainnet: `0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2`). It needs
+`PRIVATE_KEY`, `MAINNET_RPC_URL` and `ETHERSCAN_API_KEY` as above, aborts if
+`TAGGR_TOKEN` is not a TaggrToken, and checks the deployed contract's state.
+
+```bash
+forge script script/DeployStake.s.sol --rpc-url mainnet               # dry run
+forge script script/DeployStake.s.sol --rpc-url mainnet --broadcast --verify
+```
+
+The deployer pays gas only (about 1.3M gas, plus 30% headroom in forge's
+estimate) and holds no role. Deploying grants the contract nothing: it becomes
+controller only after the current controller (the canister) calls
+`nominateController(<TaggrStake>)` and anyone calls `acceptTokenController()`.
+That accept voids every nomination opened before it, so each nomination still
+ages its full 30 days under `TaggrStake` control.
+
+Re-verify later:
+
+```bash
+forge verify-contract <STAKE_ADDRESS> src/TaggrStake.sol:TaggrStake \
+  --chain 1 \
+  --constructor-args "$(cast abi-encode 'constructor(address)' 0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2)"
+```
+
 ### Deployment record
 
 | Item         | Value                                                                                             |
