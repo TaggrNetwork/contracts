@@ -48,6 +48,11 @@ contract TaggrStakeTest is Test {
         st.stake(amount, delay);
     }
 
+    /// Ages all current stake past HANDOVER_DELAY so it can back nominations.
+    function _age() internal {
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+    }
+
     function _propose(address who, address candidate) internal returns (uint256 id) {
         vm.prank(who);
         id = st.proposeController(candidate);
@@ -315,6 +320,7 @@ contract TaggrStakeTest is Test {
     function testBackingWeightFollowsStake() public {
         _stake(alice, 100e18);
         _stake(bob, 50e18);
+        _age();
         uint256 a = _propose(alice, nominee);
         uint256 b = _propose(bob, carol);
 
@@ -322,8 +328,11 @@ contract TaggrStakeTest is Test {
         assertEq(_weight(a), 100e18);
         assertEq(st.backingOf(alice), a);
 
+        // New stake clears the backing; the larger stake has to age again.
         _stake(alice, 10e18);
-        assertEq(_weight(a), 110e18);
+        assertEq(_weight(a), 0);
+        assertEq(st.backingOf(alice), 0);
+        _age();
 
         _back(alice, b);
         assertEq(_weight(a), 0);
@@ -337,6 +346,7 @@ contract TaggrStakeTest is Test {
 
     function testBackRevertsOnSameDeadOrInactive() public {
         _stake(alice, 1e18);
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
 
@@ -353,6 +363,47 @@ contract TaggrStakeTest is Test {
         st.back(id);
     }
 
+    function testBackRequiresAgedStake() public {
+        _stake(alice, 1e18);
+        uint256 id = _propose(alice, nominee);
+        uint256 availableAt = vm.getBlockTimestamp() + 30 days;
+        assertEq(st.activeSince(alice) + 30 days, availableAt);
+
+        vm.warp(availableAt - 1);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.StakeTooYoung.selector, availableAt));
+        st.back(id);
+
+        vm.warp(availableAt);
+        _back(alice, id);
+        assertEq(_weight(id), 1e18);
+    }
+
+    function testCancelUnlockAndReactivationResetAge() public {
+        _stake(alice, 1e18);
+        _stake(bob, 1e18);
+        uint256 id = _propose(alice, nominee);
+        _age();
+
+        vm.prank(alice);
+        st.startUnlock();
+        vm.prank(alice);
+        st.cancelUnlock();
+        assertEq(st.activeSince(alice), vm.getBlockTimestamp());
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.StakeTooYoung.selector, vm.getBlockTimestamp() + 30 days));
+        st.back(id);
+
+        vm.warp(vm.getBlockTimestamp() + 270 days);
+        st.markInactive(bob);
+        vm.prank(bob);
+        st.heartbeat();
+        assertEq(st.activeSince(bob), vm.getBlockTimestamp());
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.StakeTooYoung.selector, vm.getBlockTimestamp() + 30 days));
+        st.back(id);
+    }
+
     function testUnbackWithoutBackingReverts() public {
         _stake(alice, 1e18);
         vm.prank(alice);
@@ -363,6 +414,7 @@ contract TaggrStakeTest is Test {
     function testUnlockAndInactivityRemoveWeight() public {
         _stake(alice, 100e18);
         _stake(bob, 50e18);
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         _back(bob, id);
@@ -388,6 +440,7 @@ contract TaggrStakeTest is Test {
     function testHandOverRespectsDelay() public {
         _handOverToStake();
         _stake(alice, 100e18);
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         uint256 availableAt = vm.getBlockTimestamp() + 30 days;
@@ -403,6 +456,7 @@ contract TaggrStakeTest is Test {
         _handOverToStake();
         _stake(alice, 66e18);
         _stake(bob, 34e18 + 1);
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         vm.warp(vm.getBlockTimestamp() + 30 days);
@@ -434,6 +488,7 @@ contract TaggrStakeTest is Test {
         _handOverToStake();
         _stake(alice, 100e18);
         _stake(bob, 1e18);
+        _age();
         uint256 a = _propose(alice, nominee);
         uint256 b = _propose(bob, carol);
         _back(alice, a);
@@ -456,6 +511,7 @@ contract TaggrStakeTest is Test {
 
     function testHandOverRevertsWhenNotController() public {
         _stake(alice, 100e18);
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         vm.warp(vm.getBlockTimestamp() + 30 days);
@@ -465,8 +521,31 @@ contract TaggrStakeTest is Test {
         assertTrue(st.isLive(id));
     }
 
+    /// Borrowed or freshly bought stake cannot pass an old nomination in one transaction.
+    function testFlashStakeCannotPassHandover() public {
+        address eve = makeAddr("eve");
+        _stake(alice, 100e18);
+        _handOverToStake();
+        _fund(eve, 1);
+        _stake(eve, 1);
+        uint256 id = _propose(eve, eve);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+
+        // One transaction: eve gets 300 tokens, stakes and tries to back.
+        _fund(eve, 300e18);
+        _stake(eve, 300e18);
+        vm.prank(eve);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.StakeTooYoung.selector, vm.getBlockTimestamp() + 30 days));
+        st.back(id);
+        assertEq(_weight(id), 0);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.InsufficientApproval.selector, 0, 400e18 + 1));
+        st.handOverController(id);
+        assertEq(token.controller(), address(st));
+    }
+
     function testFullHandoverFlow() public {
         _stake(alice, 100e18);
+        _age();
         _handOverToStake();
 
         uint256 id = _propose(alice, nominee);
@@ -496,6 +575,7 @@ contract TaggrStakeTest is Test {
     /// Hands control from the stake contract to `nominee` with alice's stake.
     function _handOverFromStake() internal {
         _handOverToStake();
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         vm.warp(vm.getBlockTimestamp() + 30 days);
@@ -536,6 +616,7 @@ contract TaggrStakeTest is Test {
         _stake(bob, 200e18, 90 days); // ends unlocking
         _stake(carol, 300e18, 90 days); // ends inactive
         _handOverToStake();
+        _age();
         uint256 id = _propose(alice, nominee);
         _back(alice, id);
         _back(bob, id);
@@ -581,6 +662,29 @@ contract TaggrStakeTest is Test {
         vm.prank(bob);
         vm.expectRevert(TaggrStake.NotStaked.selector);
         st.withdraw();
+    }
+
+    function testAcceptTokenControllerVoidsEarlierNominations() public {
+        _stake(alice, 100e18);
+        _age();
+        uint256 early = _propose(alice, nominee);
+        _back(alice, early);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+
+        _handOverToStake();
+        assertFalse(st.isLive(early));
+        assertEq(st.backingOf(alice), 0);
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.NominationNotLive.selector, early));
+        st.handOverController(early);
+
+        uint256 id = _propose(alice, nominee);
+        _back(alice, id);
+        uint256 availableAt = vm.getBlockTimestamp() + 30 days;
+        vm.expectRevert(abi.encodeWithSelector(TaggrStake.HandoverDelayNotElapsed.selector, availableAt));
+        st.handOverController(id);
+        vm.warp(availableAt);
+        st.handOverController(id);
+        assertEq(token.pendingController(), nominee);
     }
 
     function testAcceptTokenControllerWithoutNominationReverts() public {

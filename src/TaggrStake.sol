@@ -5,12 +5,14 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {TaggrToken} from "./TaggrToken.sol";
 
 /// @title TAGGR stake
-/// @notice Holds L1 stake that counts as taggr voting power and, once it is
+/// @notice Holds L1 stake that counts as Taggr voting power and, once it is
 ///         the token controller, lets stakers elect the next controller.
 /// @dev Immutable; every parameter is a constant. Each staker is in exactly
 ///      one state: none, Active, Unlocking or Inactive. Only Active stake
 ///      counts (`stakeOf`, `totalActive`) and only Active stakers can propose
-///      or back nominations. Nominations are concurrent; the first one that
+///      or back nominations, and only stake active for `HANDOVER_DELAY` can
+///      back one, so borrowed or freshly bought tokens cannot decide a
+///      handover. Nominations are concurrent; the first one that
 ///      passes hands the controller role over and bumps `epoch`, which voids
 ///      every open nomination. All operations are O(1): a backing that points
 ///      to a dead nomination is simply ignored. Once this contract has been
@@ -40,6 +42,7 @@ contract TaggrStake {
         uint256 withdrawalDelay;
         uint256 unlockStartedAt; // nonzero while Unlocking
         uint256 lastActiveAt;
+        uint256 activeSince; // start of the current Active period; reset by every stake
         bool inactive;
         uint256 backing; // nomination id, 0 = none; ignored once the nomination is dead
     }
@@ -93,6 +96,7 @@ contract TaggrStake {
     error WithdrawalDelayNotElapsed(uint256 availableAt);
     error StillActive(uint256 inactiveAt);
     error NominationNotLive(uint256 id);
+    error StakeTooYoung(uint256 availableAt);
     error AlreadyBacking(uint256 id);
     error NoLiveBacking();
     error HandoverDelayNotElapsed(uint256 availableAt);
@@ -110,7 +114,8 @@ contract TaggrStake {
     /// @notice Locks `amount` tokens (requires an allowance). The first stake
     ///         sets the withdrawal delay; later stakes must pass a delay at
     ///         least as long and raise it if longer, so it never decreases
-    ///         while staked. Reactivates inactive stake.
+    ///         while staked. Reactivates inactive stake. Clears the
+    ///         caller's backing: new stake has to age before it can back.
     function stake(uint256 amount, uint256 withdrawalDelay) external {
         if (amount == 0) revert ZeroAmount();
         if (released()) revert Released();
@@ -123,11 +128,12 @@ contract TaggrStake {
 
         s.withdrawalDelay = withdrawalDelay;
         if (s.inactive) _reactivate(s);
+        _clearBacking(msg.sender, s);
         s.amount += amount;
         s.lastActiveAt = block.timestamp;
+        s.activeSince = block.timestamp;
         totalLocked += amount;
         totalActive += amount;
-        if (_isLive(s.backing)) nominations[s.backing].weight += amount;
 
         emit Staked(msg.sender, amount, withdrawalDelay);
         token.safeTransferFrom(msg.sender, address(this), amount);
@@ -155,6 +161,7 @@ contract TaggrStake {
         if (s.unlockStartedAt == 0) revert NotUnlocking();
         s.unlockStartedAt = 0;
         s.lastActiveAt = block.timestamp;
+        s.activeSince = block.timestamp;
         totalActive += s.amount;
         emit UnlockCancelled(msg.sender);
     }
@@ -221,6 +228,8 @@ contract TaggrStake {
     ///         nominated on the token. Permissionless.
     function acceptTokenController() external {
         wasController = true;
+        // Voids nominations opened before control: each one ages under control.
+        epoch += 1;
         token.acceptController();
     }
 
@@ -237,10 +246,15 @@ contract TaggrStake {
     }
 
     /// @notice Puts the caller's active stake behind a live nomination,
-    ///         moving it from the caller's previous one.
+    ///         moving it from the caller's previous one. The stake must have
+    ///         been active for `HANDOVER_DELAY`.
     function back(uint256 id) external {
         Staker storage s = _stakers[msg.sender];
         if (!_isActive(s)) revert NotActive();
+        uint256 availableAt = s.activeSince + HANDOVER_DELAY;
+        // Delays are days long; validator timestamp skew of seconds is irrelevant.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < availableAt) revert StakeTooYoung(availableAt);
         if (!_isLive(id)) revert NominationNotLive(id);
         if (s.backing == id) revert AlreadyBacking(id);
         _clearBacking(msg.sender, s);
@@ -289,7 +303,7 @@ contract TaggrStake {
     }
 
     /// @notice Active stake (zero while unlocking, inactive or released) and
-    ///         withdrawal delay of `staker`; read by the taggr sync.
+    ///         withdrawal delay of `staker`; read by the Taggr sync.
     function stakeOf(address staker) external view returns (uint256 activeAmount, uint256 withdrawalDelay) {
         return _stakeOf(staker, released());
     }
@@ -318,6 +332,12 @@ contract TaggrStake {
 
     function lastActiveAt(address staker) external view returns (uint256) {
         return _stakers[staker].lastActiveAt;
+    }
+
+    /// @notice Start of the staker's current Active period; it can back a
+    ///         nomination from `activeSince + HANDOVER_DELAY`.
+    function activeSince(address staker) external view returns (uint256) {
+        return _stakers[staker].activeSince;
     }
 
     /// @notice The live nomination `staker` backs, or 0.
@@ -349,6 +369,7 @@ contract TaggrStake {
 
     function _reactivate(Staker storage s) private {
         s.inactive = false;
+        s.activeSince = block.timestamp;
         totalActive += s.amount;
         emit Reactivated(msg.sender);
     }
