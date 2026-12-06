@@ -2,3 +2,5 @@ out/
 cache/
 broadcast/
 .env
+.solidity-auditor/
+x-ray/
