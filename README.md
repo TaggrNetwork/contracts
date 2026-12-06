@@ -124,11 +124,19 @@ forge script script/DeployStake.s.sol --rpc-url mainnet --broadcast --verify
 ```
 
 The deployer pays gas only (about 1.3M gas, plus 30% headroom in forge's
-estimate) and holds no role. Deploying grants the contract nothing: it becomes
-controller only after the current controller (the canister) calls
-`nominateController(<TaggrStake>)` and anyone calls `acceptTokenController()`.
-That accept voids every nomination opened before it, so each nomination still
-ages its full 30 days under `TaggrStake` control.
+estimate) and holds no role. Deploying grants the contract nothing. The
+handover is three steps:
+
+1. the current controller — the canister EOA, which cannot send transactions —
+   signs the EIP-712 nomination `NominateController(<TaggrStake>, nominationNonce)`
+   and a relayer submits `nominateControllerWithAuthorization(...)` on the token;
+2. anyone calls `TaggrStake.acceptTokenController()`, which makes the stake the
+   token controller and bumps `epoch`, voiding every nomination opened before it;
+3. later, once a live nomination is at least `HANDOVER_DELAY` old and backed by
+   `HANDOVER_APPROVAL_PERCENT` of `totalActive`, anyone calls
+   `handOverController(id)` and the nominee accepts on the token.
+
+Step 3 cannot happen while `totalActive` is zero, so staking has to start first.
 
 Re-verify later:
 
