@@ -13,7 +13,10 @@ import {TaggrToken} from "./TaggrToken.sol";
 ///      or back nominations. Nominations are concurrent; the first one that
 ///      passes hands the controller role over and bumps `epoch`, which voids
 ///      every open nomination. All operations are O(1): a backing that points
-///      to a dead nomination is simply ignored.
+///      to a dead nomination is simply ignored. Once this contract has been
+///      the controller and a nominee has accepted the role from it, the stake
+///      is released: everyone may withdraw at once, staking stops and
+///      `stakeOf` reports nothing, so stakers can move to the successor.
 contract TaggrStake {
     using SafeERC20 for TaggrToken;
 
@@ -49,6 +52,9 @@ contract TaggrStake {
     }
 
     TaggrToken public immutable token;
+
+    /// @notice Set once this contract has accepted the controller role.
+    bool public wasController;
 
     /// @notice Bumped by every handover; nominations of older epochs are dead.
     uint256 public epoch;
@@ -91,6 +97,7 @@ contract TaggrStake {
     error NoLiveBacking();
     error HandoverDelayNotElapsed(uint256 availableAt);
     error InsufficientApproval(uint256 weight, uint256 totalActive);
+    error Released();
 
     constructor(TaggrToken token_) {
         token = token_;
@@ -106,6 +113,7 @@ contract TaggrStake {
     ///         while staked. Reactivates inactive stake.
     function stake(uint256 amount, uint256 withdrawalDelay) external {
         if (amount == 0) revert ZeroAmount();
+        if (released()) revert Released();
         if (withdrawalDelay < MIN_WITHDRAWAL_DELAY || withdrawalDelay > MAX_WITHDRAWAL_DELAY) {
             revert InvalidWithdrawalDelay(withdrawalDelay);
         }
@@ -151,15 +159,24 @@ contract TaggrStake {
         emit UnlockCancelled(msg.sender);
     }
 
-    /// @notice Returns the whole balance once the withdrawal delay has passed.
+    /// @notice Returns the whole balance once the withdrawal delay has passed,
+    ///         or at once and from any state once the stake is released.
     ///         Does not depend on the controller role.
     function withdraw() external {
         Staker storage s = _stakers[msg.sender];
-        if (s.unlockStartedAt == 0) revert NotUnlocking();
-        uint256 availableAt = s.unlockStartedAt + s.withdrawalDelay;
-        // Delays are days long; validator timestamp skew of seconds is irrelevant.
-        // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp < availableAt) revert WithdrawalDelayNotElapsed(availableAt);
+        if (released()) {
+            if (s.amount == 0) revert NotStaked();
+            if (_isActive(s)) {
+                totalActive -= s.amount;
+                _clearBacking(msg.sender, s);
+            }
+        } else {
+            if (s.unlockStartedAt == 0) revert NotUnlocking();
+            uint256 availableAt = s.unlockStartedAt + s.withdrawalDelay;
+            // Delays are days long; validator timestamp skew of seconds is irrelevant.
+            // forge-lint: disable-next-line(block-timestamp)
+            if (block.timestamp < availableAt) revert WithdrawalDelayNotElapsed(availableAt);
+        }
         uint256 amount = s.amount;
         delete _stakers[msg.sender];
         totalLocked -= amount;
@@ -203,6 +220,7 @@ contract TaggrStake {
     /// @notice Makes this contract the token controller once it has been
     ///         nominated on the token. Permissionless.
     function acceptTokenController() external {
+        wasController = true;
         token.acceptController();
     }
 
@@ -263,11 +281,17 @@ contract TaggrStake {
     // Views
     // ------------------------------------------------------------------
 
-    /// @notice Active stake (zero while unlocking or inactive) and withdrawal
-    ///         delay of `staker`; read by the taggr sync.
-    function stakeOf(address staker) public view returns (uint256 activeAmount, uint256 withdrawalDelay) {
-        Staker storage s = _stakers[staker];
-        return (_isActive(s) ? s.amount : 0, s.withdrawalDelay);
+    /// @notice True once this contract has been the controller and a nominee
+    ///         has accepted the role from it: withdrawals need no delay,
+    ///         staking stops and `stakeOf` reports zero.
+    function released() public view returns (bool) {
+        return wasController && token.controller() != address(this);
+    }
+
+    /// @notice Active stake (zero while unlocking, inactive or released) and
+    ///         withdrawal delay of `staker`; read by the taggr sync.
+    function stakeOf(address staker) external view returns (uint256 activeAmount, uint256 withdrawalDelay) {
+        return _stakeOf(staker, released());
     }
 
     /// @notice Batched `stakeOf`.
@@ -276,10 +300,11 @@ contract TaggrStake {
         view
         returns (uint256[] memory activeAmounts, uint256[] memory withdrawalDelays)
     {
+        bool isReleased = released();
         activeAmounts = new uint256[](stakers.length);
         withdrawalDelays = new uint256[](stakers.length);
         for (uint256 i = 0; i < stakers.length; ++i) {
-            (activeAmounts[i], withdrawalDelays[i]) = stakeOf(stakers[i]);
+            (activeAmounts[i], withdrawalDelays[i]) = _stakeOf(stakers[i], isReleased);
         }
     }
 
@@ -308,6 +333,11 @@ contract TaggrStake {
     // ------------------------------------------------------------------
     // Internals
     // ------------------------------------------------------------------
+
+    function _stakeOf(address staker, bool isReleased) private view returns (uint256, uint256) {
+        Staker storage s = _stakers[staker];
+        return (_isActive(s) && !isReleased ? s.amount : 0, s.withdrawalDelay);
+    }
 
     function _isLive(uint256 id) private view returns (bool) {
         return id != 0 && id <= nominationCount && nominations[id].epoch == epoch;

@@ -493,6 +493,96 @@ contract TaggrStakeTest is Test {
         assertEq(token.balanceOf(alice), 1000e18);
     }
 
+    /// Hands control from the stake contract to `nominee` with alice's stake.
+    function _handOverFromStake() internal {
+        _handOverToStake();
+        uint256 id = _propose(alice, nominee);
+        _back(alice, id);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+        st.handOverController(id);
+    }
+
+    function testNotReleasedBeforeEverController() public {
+        _stake(alice, 100e18);
+        assertFalse(st.released());
+        vm.prank(alice);
+        vm.expectRevert(TaggrStake.NotUnlocking.selector);
+        st.withdraw();
+    }
+
+    function testNotReleasedWhileController() public {
+        _stake(alice, 100e18);
+        _handOverToStake();
+        assertTrue(st.wasController());
+        assertFalse(st.released());
+        vm.prank(alice);
+        vm.expectRevert(TaggrStake.NotUnlocking.selector);
+        st.withdraw();
+    }
+
+    function testNotReleasedWhileHandoverPending() public {
+        _stake(alice, 100e18);
+        _handOverFromStake();
+        assertEq(token.controller(), address(st));
+        assertFalse(st.released());
+        assertEq(_active(alice), 100e18);
+        vm.prank(alice);
+        vm.expectRevert(TaggrStake.NotUnlocking.selector);
+        st.withdraw();
+    }
+
+    function testReleaseAllowsImmediateWithdrawFromEveryState() public {
+        _stake(alice, 100e18, 90 days); // ends active and backing
+        _stake(bob, 200e18, 90 days); // ends unlocking
+        _stake(carol, 300e18, 90 days); // ends inactive
+        _handOverToStake();
+        uint256 id = _propose(alice, nominee);
+        _back(alice, id);
+        _back(bob, id);
+        _back(carol, id);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+        st.handOverController(id);
+
+        vm.warp(vm.getBlockTimestamp() + 270 days);
+        st.markInactive(carol);
+        vm.prank(bob);
+        st.startUnlock();
+        uint256 next = _propose(alice, bob);
+        _back(alice, next);
+
+        vm.prank(nominee);
+        token.acceptController();
+        assertTrue(st.released());
+        assertEq(_active(alice), 0);
+
+        vm.prank(alice);
+        st.withdraw();
+        vm.prank(bob);
+        st.withdraw();
+        vm.prank(carol);
+        st.withdraw();
+        assertEq(token.balanceOf(alice), 1000e18);
+        assertEq(token.balanceOf(bob), 1000e18);
+        assertEq(token.balanceOf(carol), 1000e18);
+        assertEq(st.totalLocked(), 0);
+        assertEq(st.totalActive(), 0);
+        assertEq(token.balanceOf(address(st)), 0);
+    }
+
+    function testReleasedRejectsStakeAndEmptyWithdraw() public {
+        _stake(alice, 100e18);
+        _handOverFromStake();
+        vm.prank(nominee);
+        token.acceptController();
+
+        vm.prank(bob);
+        vm.expectRevert(TaggrStake.Released.selector);
+        st.stake(1e18, WEEK);
+        vm.prank(bob);
+        vm.expectRevert(TaggrStake.NotStaked.selector);
+        st.withdraw();
+    }
+
     function testAcceptTokenControllerWithoutNominationReverts() public {
         vm.expectRevert(TaggrToken.NotPendingController.selector);
         st.acceptTokenController();
