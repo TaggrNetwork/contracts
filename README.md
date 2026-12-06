@@ -167,6 +167,27 @@ OpenZeppelin `EIP712` (`_cachedThis`, `_cachedChainId`,
 `_cachedDomainSeparator`, `_hashedName`, `_hashedVersion`, `_name`,
 `_version`), which artifacts zero out.
 
+### TaggrStake deployment record
+
+| Item         | Value                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| Address      | `0xfA0497D6f79b2c5E0861b65460248e3427862c42`                                                       |
+| Tx           | `0x18d5c799f76513dda4858a174f9b1e3d09d56cd58a9efecd45cd93c7fe7a00c2`                               |
+| Block        | 26570571                                                                                           |
+| Deployer     | `0x916960a5cFB352253a22883A8Ba9743cf73E4Bdc` (nonce 1)                                             |
+| Constructor  | `(0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2)`                                                     |
+| Gas          | 1,312,230 @ 0.2015 gwei = 0.000264 ETH                                                             |
+| Size         | 5,819 B runtime, 5,986 B initcode                                                                  |
+| Verification | Etherscan `Pass - Verified`, Sourcify job `aa1c6207-500a-4af8-b289-51526b104060`                   |
+
+On-chain runtime code equals the artifact byte for byte except the `token`
+immutable, `wasController()` is false, `epoch()` is 0, `nominationCount()` is
+0, `totalLocked()` and `totalActive()` are 0, and `released()` is false: the
+deployment grants the contract nothing. Note that the first `--verify` attempt
+right after broadcast failed with `Unable to locate ContractCode` because the
+RPC had not indexed the address yet; re-running `forge verify-contract` a few
+seconds later succeeded.
+
 ### Public proof links
 
 Deployment, source and role values, independently checkable:
@@ -193,6 +214,23 @@ Deployment, source and role values, independently checkable:
   ```bash
   cast call 0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2 'minter()(address)' --rpc-url mainnet
   cast call 0xDEc2121f501d7CB6f318cC7eA7c4f5fda67Db7D2 'controller()(address)' --rpc-url mainnet
+  ```
+
+TaggrStake, deployed 2026-12-06:
+
+- Contract: <https://etherscan.io/address/0xfA0497D6f79b2c5E0861b65460248e3427862c42>
+- Deployment tx: <https://etherscan.io/tx/0x18d5c799f76513dda4858a174f9b1e3d09d56cd58a9efecd45cd93c7fe7a00c2>
+  — `Success`, block 26570571, contract creation.
+- Verified source: <https://etherscan.io/address/0xfA0497D6f79b2c5E0861b65460248e3427862c42#code>
+- GitHub: <https://github.com/TaggrNetwork/contracts/blob/main/src/TaggrStake.sol>
+  and <https://github.com/TaggrNetwork/contracts/blob/main/script/DeployStake.s.sol>
+- State: <https://etherscan.io/address/0xfA0497D6f79b2c5E0861b65460248e3427862c42#readContract>
+  → `token()` is the token above, `wasController()` false, `epoch()` 0,
+  `nominationCount()` 0, `released()` false. Explorer-free:
+
+  ```bash
+  cast call 0xfA0497D6f79b2c5E0861b65460248e3427862c42 'token()(address)' --rpc-url mainnet
+  cast call 0xfA0497D6f79b2c5E0861b65460248e3427862c42 'wasController()(bool)' --rpc-url mainnet
   ```
 
 ### Known compiler warning
